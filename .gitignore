@@ -26,3 +26,6 @@ LeafSenseAI_Backup*/
 # Large plant image datasets
 dataset/
 training/
+
+# Include the LeafSense AI trained model
+!plant_species_model.pth
