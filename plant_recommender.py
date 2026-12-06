@@ -88,19 +88,27 @@ def check_soil_moisture(user_moisture, plant_moisture):
 
 
 
+
 def soil_moisture_score(user_moisture, plant_moisture):
     """Give 2 points for ideal moisture, 1 for close, 0 for unsuitable."""
 
-
     levels = ["dry", "moderate", "moist"]
 
+    # Normalize the values
+    user_moisture = str(user_moisture).strip().lower()
+    plant_moisture = str(plant_moisture).strip().lower()
+
+    # Treat "wet" as an alias for "moist"
+    if user_moisture == "wet":
+        user_moisture = "moist"
+
+    if plant_moisture == "wet":
+        plant_moisture = "moist"
 
     user_index = levels.index(user_moisture)
     plant_index = levels.index(plant_moisture)
 
-
     difference = abs(user_index - plant_index)
-
 
     if difference == 0:
         return 2
@@ -108,6 +116,7 @@ def soil_moisture_score(user_moisture, plant_moisture):
         return 1
     else:
         return 0
+
 
 
 

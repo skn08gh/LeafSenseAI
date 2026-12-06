@@ -1,12 +1,7 @@
-gradio
-numpy
-tensorflow
+gradio==4.44.1
+tensorflow==2.15.0
+numpy==1.26.4
 pandas
 requests
 python-dotenv
-transformers
-torch
-torchvision
 pillow
-huggingface_hub
-datasets

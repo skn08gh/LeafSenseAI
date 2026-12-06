@@ -339,10 +339,13 @@ Enter a plant name from the supplied care dataset. Due dates are calculated
 from the last time you watered or fertilized it.
 """
     )
-    tracked_plants = gr.BrowserState(
-        default_value=[],
-        storage_key="leafsense_plant_care_tracker_v1",
-    )
+    if hasattr(gr, "BrowserState"):
+        tracked_plants = gr.BrowserState(
+            default_value=[],
+            storage_key="leafsense_plant_care_tracker_v1",
+        )
+    else:
+        tracked_plants = gr.State(value=[])
     with gr.Row():
         with gr.Column():
             plant_name = gr.Textbox(

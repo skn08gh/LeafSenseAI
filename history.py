@@ -8,11 +8,11 @@ HISTORY_FILE = "data/history.json"
 def save_analysis(
     plant_name,
     confidence,
-    health,
-    severity,
-    explanation,
-    watering,
-    light
+    health=None,
+    severity=None,
+    explanation=None,
+    watering=None,
+    light=None
 ):
     analysis = {
         "date": datetime.now().strftime("%d-%m-%Y %H:%M:%S"),

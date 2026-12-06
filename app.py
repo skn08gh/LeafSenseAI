@@ -44,21 +44,21 @@ if os.path.exists(CLASS_NAMES_PATH):
     try:
         with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:
             class_names = json.load(file)
-        print("✅ class_names.json loaded")
+        print("[OK] class_names.json loaded")
     except Exception as exc:
-        print(f"❌ Could not read class_names.json: {exc}")
+        print(f"[ERROR] Could not read class_names.json: {exc}")
 else:
-    print("⚠️ class_names.json was not found.")
+    print("[WARNING] class_names.json was not found.")
 
 if os.path.exists(MODEL_PATH):
     try:
         with tf.keras.utils.custom_object_scope({"TrueDivide": tf.math.divide}):
             model = tf.keras.models.load_model(MODEL_PATH)
-        print("✅ plant_model.h5 loaded")
+        print("[OK] plant_model.h5 loaded")
     except Exception as exc:
-        print(f"❌ MODEL ERROR: {exc}")
+        print(f"[ERROR] MODEL ERROR: {exc}")
 else:
-    print("⚠️ plant_model.h5 was not found.")
+    print("[WARNING] plant_model.h5 was not found.")
 
 
 # ============================================================
@@ -163,7 +163,18 @@ def predict_plant(image):
         save_analysis(label, f"{confidence:.2f}%")
 
         plant_key = model_to_plant(label)
-        care_recommendation = get_recommendation(label)
+        plant_name = (
+            PLANTS[plant_key].get("display", plant_key)
+            if plant_key and plant_key in PLANTS
+            else label
+        )
+        care = get_recommendations(str(plant_name), "healthy")
+        care_recommendation = (
+            f"<strong>Watering:</strong> {html.escape(str(care['watering']))}<br>"
+            f"<strong>Light:</strong> {html.escape(str(care['light']))}<br>"
+            f"<strong>Care:</strong> {html.escape(str(care['care']))}<br>"
+            f"<strong>Status:</strong> {html.escape(str(care['urgency']))}"
+        )
 
         report = f"""
 ## 🌿 Plant Analysis
@@ -438,7 +449,11 @@ def recommend_plants_ui(temperature, light, humidity, soil_moisture):
 # THIS gr.Blocks CONTEXT.
 # ============================================================
 
-with gr.Blocks(title="LeafSense AI + PlantPal", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(
+    title="LeafSense AI + PlantPal",
+    theme=gr.themes.Soft(),
+    css=REMINDER_CSS,
+) as demo:
     gr.Markdown(
         """
 # 🌿 LeafSense AI + PlantPal
@@ -784,5 +799,9 @@ care using artificial intelligence and environmental compatibility.
 # ============================================================
 
 if __name__ == "__main__":
-    print("\n🌿 LeafSense AI + PlantPal starting...\n")
-    demo.launch(inbrowser=True, css=REMINDER_CSS)
+    print("\nLeafSense AI + PlantPal starting...\n")
+    demo.launch(
+        server_name=os.getenv("HOST", "0.0.0.0"),
+        server_port=int(os.getenv("PORT", "7860")),
+        inbrowser=os.getenv("OPEN_BROWSER", "false").lower() == "true",
+    )
