@@ -24,7 +24,7 @@ jobs:
           space_sdk: gradio
           delete_removed: false
           exclude: |
-            README.md
+           
             .env
             .env.*
             *.log
