@@ -1,8 +1,8 @@
-
+gradio==4.44.1
 tensorflow==2.15.0
 numpy==1.26.4
 pandas
 requests
 python-dotenv
 pillow
-
+huggingface_hub==0.25.2
