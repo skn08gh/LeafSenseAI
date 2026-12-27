@@ -1,5 +1,5 @@
 """
-LeafSense AI + PlantPal
+LeafSense AI 
 Plant identification, plant-care chatbot, environmental plant recommendations,
 and analysis history.
 
@@ -20,7 +20,9 @@ from typing import Any
 
 import gradio as gr
 import numpy as np
-import tensorflow as tf
+import torch
+import torch.nn as nn
+from torchvision import models, transforms
 
 from chatbot import chat
 from plant_data import PLANTS
@@ -28,37 +30,45 @@ from recommendations import get_recommendations
 from history import save_analysis, get_history
 from plant_recommender import recommend_plants
 from plantcare_reminders import build_reminders_ui, CSS as REMINDER_CSS
+from health_analyzer import analyze_health
 
 
 # ============================================================
-# LOAD THE TRAINED PLANT-IDENTIFICATION MODEL
+# LOAD THE TRAINED PLANT IDENTIFICATION MODEL (PYTORCH)
 # ============================================================
 
-MODEL_PATH = "plant_model.h5"
-CLASS_NAMES_PATH = "class_names.json"
+MODEL_PATH = "plant_species_model.pth"
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 model = None
 class_names = []
 
-if os.path.exists(CLASS_NAMES_PATH):
-    try:
-        with open(CLASS_NAMES_PATH, "r", encoding="utf-8") as file:
-            class_names = json.load(file)
-        print("[OK] class_names.json loaded")
-    except Exception as exc:
-        print(f"[ERROR] Could not read class_names.json: {exc}")
-else:
-    print("[WARNING] class_names.json was not found.")
+try:
+    checkpoint = torch.load(
+        MODEL_PATH,
+        map_location=device,
+        weights_only=False
+    )
 
-if os.path.exists(MODEL_PATH):
-    try:
-        with tf.keras.utils.custom_object_scope({"TrueDivide": tf.math.divide}):
-            model = tf.keras.models.load_model(MODEL_PATH)
-        print("[OK] plant_model.h5 loaded")
-    except Exception as exc:
-        print(f"[ERROR] MODEL ERROR: {exc}")
-else:
-    print("[WARNING] plant_model.h5 was not found.")
+    class_names = checkpoint["classes"]
+
+    model = models.resnet18(weights=None)
+
+    model.fc = nn.Linear(
+        model.fc.in_features,
+        len(class_names)
+    )
+
+    model.load_state_dict(checkpoint["model_state_dict"])
+    model = model.to(device)
+    model.eval()
+
+    print("[OK] Plant species model loaded successfully")
+    print("[OK] Plant classes:", class_names)
+
+except Exception as exc:
+    print(f"[ERROR] Could not load plant species model: {exc}")
 
 
 # ============================================================
@@ -133,88 +143,189 @@ def model_to_plant(label: str):
 # ============================================================
 
 def predict_plant(image):
-    """Identify the plant, return a care summary, and update selected-plant state."""
+    """Identify the plant, assess visible health indicators,
+    generate a care report, and update the selected plant."""
+
     if image is None:
         return "⚠️ Please upload a plant image first.", None
 
     if model is None:
-        return (
-            "❌ The identification model could not be loaded. "
-            "Check that `plant_model.h5` and `class_names.json` are in "
-            "the LeafSenseAI project folder.",
-            None,
-        )
+        return "❌ Plant identification model could not be loaded.", None
 
     try:
-        image = image.convert("RGB").resize((224, 224))
-        image_array = np.asarray(image, dtype=np.float32) / 255.0
-        image_array = np.expand_dims(image_array, axis=0)
+        # ----------------------------------------------------
+        # 1. PLANT IDENTIFICATION
+        # ----------------------------------------------------
 
-        predictions = model.predict(image_array, verbose=0)
-        prediction_values = predictions[0]
-        index = int(np.argmax(prediction_values))
-        confidence = float(np.max(prediction_values)) * 100.0
+        image = image.convert("RGB")
 
-        if index < len(class_names):
-            label = str(class_names[index])
-        else:
-            label = f"Class {index}"
+        transform = transforms.Compose([
+            transforms.Resize((224, 224)),
+            transforms.ToTensor(),
+            transforms.Normalize(
+                mean=[0.485, 0.456, 0.406],
+                std=[0.229, 0.224, 0.225]
+            )
+        ])
 
-        save_analysis(label, f"{confidence:.2f}%")
+        image_tensor = transform(image).unsqueeze(0).to(device)
+
+        with torch.no_grad():
+            predictions = model(image_tensor)
+            probabilities = torch.softmax(predictions, dim=1)
+
+        confidence, index = torch.max(probabilities, dim=1)
+
+        label = class_names[index.item()]
+        confidence = confidence.item() * 100
 
         plant_key = model_to_plant(label)
+
         plant_name = (
             PLANTS[plant_key].get("display", plant_key)
             if plant_key and plant_key in PLANTS
             else label
         )
-        care = get_recommendations(str(plant_name), "healthy")
-        care_recommendation = (
-            f"<strong>Watering:</strong> {html.escape(str(care['watering']))}<br>"
-            f"<strong>Light:</strong> {html.escape(str(care['light']))}<br>"
-            f"<strong>Care:</strong> {html.escape(str(care['care']))}<br>"
-            f"<strong>Status:</strong> {html.escape(str(care['urgency']))}"
-        )
+
+        # ----------------------------------------------------
+        # 2. HEALTH ASSESSMENT
+        # ----------------------------------------------------
+
+        health_result = analyze_health(image, plant_name)
+
+        health = health_result["health"]
+        severity = health_result["severity"]
+        explanation = health_result["explanation"]
+
+        green_ratio = health_result["green_ratio"]
+        yellow_ratio = health_result["yellow_ratio"]
+        brown_ratio = health_result["brown_ratio"]
+        stress_score = health_result["stress_score"]
+
+        # ----------------------------------------------------
+        # 3. PERSONALIZED CARE PLAN
+        # ----------------------------------------------------
+
+        care = get_recommendations(str(plant_name), severity)
+
+        watering = care["watering"]
+        light = care["light"]
+        general_care = care["care"]
+        urgency = care["urgency"]
+
+        # ----------------------------------------------------
+        # 4. SAVE ANALYSIS TO HISTORY
+        # ----------------------------------------------------
+
+        save_analysis(label, f"{confidence:.2f}%")
+
+        # ----------------------------------------------------
+        # 5. CREATE FULL HEALTH REPORT
+        # ----------------------------------------------------
 
         report = f"""
-## 🌿 Plant Analysis
-
-### **{html.escape(label)}**
-
-**Identification confidence:** {confidence:.2f}%
+# 🌿 LeafSense AI
+### AI-Powered Houseplant Health Analysis
 
 ---
 
-### 🪴 Initial Care
+## 🌱 Plant Identification
 
-{care_recommendation}
+**Detected Plant:**  
+### {html.escape(str(plant_name))}
+
+**Identification Confidence:**  
+### {confidence:.2f}%
+
+---
+
+## 🩺 Health Assessment
+
+**Overall Health:**  
+### {html.escape(str(health))}
+
+**Severity Level:**  
+### {html.escape(str(severity))}
+
+**Visual Analysis Explanation:**  
+{html.escape(str(explanation))}
+
+---
+
+## 💡 Personalized Care Plan
+
+### 💧 Watering
+{html.escape(str(watering))}
+
+### ☀️ Light Requirements
+{html.escape(str(light))}
+
+### 🌿 General Care
+{html.escape(str(general_care))}
+
+### ⚠️ What To Do Now
+{html.escape(str(urgency))}
+
+---
+
+## 📊 Visual Analysis Summary
+
+| Feature | Result |
+|---|---|
+| 🟢 Green Coverage | {green_ratio}% |
+| 🟡 Yellow Areas | {yellow_ratio}% |
+| 🟤 Brown Areas | {brown_ratio}% |
+| 📈 Visual Stress Score | {stress_score} |
+| 🩺 Health Status | {html.escape(str(health))} |
+| ⚠️ Severity | {html.escape(str(severity))} |
+
+---
+
+> **Note:** This health assessment is based on visible colour and appearance
+> indicators in the uploaded image. It is a preliminary visual screening,
+> not a definitive diagnosis of plant disease.
 """
 
+        # ----------------------------------------------------
+        # 6. PLANTPAL CONNECTION
+        # ----------------------------------------------------
+
         if plant_key and plant_key in PLANTS:
-            display_name = PLANTS[plant_key].get("display", plant_key)
+
+            display_name = PLANTS[plant_key].get(
+                "display",
+                plant_key
+            )
+
             report += f"""
 
 ---
 
-### 💬 PlantPal
+## 💬 PlantPal
 
 PlantPal matched this result to **{html.escape(str(display_name))}**.
-Open the **PlantPal** tab to continue with personalized plant-care questions.
+
+Open the **PlantPal** tab to ask questions about your plant
+and receive personalized plant-care guidance.
 """
+
         else:
+
             report += """
 
 ---
 
-### 💬 PlantPal
+## 💬 PlantPal
 
-This prediction could not be matched automatically to a plant profile.
-Choose your plant manually in the **PlantPal** tab.
+This plant could not be automatically matched to a care profile.
+
+Choose your plant manually in the PlantPal tab.
 """
 
         return report, plant_key
 
     except Exception as exc:
+
         return f"❌ Image analysis error: `{exc}`", None
 
 
@@ -450,13 +561,13 @@ def recommend_plants_ui(temperature, light, humidity, soil_moisture):
 # ============================================================
 
 with gr.Blocks(
-    title="LeafSense AI + PlantPal",
+    title="LeafSense AI ",
     theme=gr.themes.Soft(),
     css=REMINDER_CSS,
 ) as demo:
     gr.Markdown(
         """
-# 🌿 LeafSense AI + PlantPal
+# 🌿 LeafSense AI
 ### Plant identification • Health analysis • Personalized plant care
 """
     )
@@ -799,8 +910,16 @@ care using artificial intelligence and environmental compatibility.
 # ============================================================
 
 if __name__ == "__main__":
-    print("\nLeafSense AI + PlantPal starting...\n")
+    import os
+
+    port = int(os.environ.get("GRADIO_SERVER_PORT", 7860))
+
+    print("\nLeafSense AI starting...\n")
+
     demo.launch(
-    server_name="0.0.0.0",
-    server_port=7860
-)
+        server_name="127.0.0.1",
+        server_port=port,
+        share=True,
+        debug=False,
+        inbrowser=True
+    )
